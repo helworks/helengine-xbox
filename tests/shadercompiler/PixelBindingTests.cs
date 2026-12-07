@@ -10,6 +10,12 @@ internal static class PixelBindingTests {
         if (bindings.Count != 2 || bindings[0].Name != "Other" || bindings[0].Row != 1 || bindings[0].Factor != 0 ||
             bindings[1].Name != "Tint" || bindings[1].Row != 0 || bindings[1].Factor != 1)
             throw new Exception("Global pixel factors lost their physical assignment.");
+        var stage0 = XboxPixelConstantBinding.Read(first.Replace("COMBINER_CONST1", "COMBINER_STAGE_CONST1[0]") + second);
+        if (stage0.Count != 2 || stage0[1].Name != "Tint" || stage0[1].Factor != 1)
+            throw new Exception("Actual Cg stage0 uniform route was not retained.");
+        Reject(first + first.Replace("Tint", "DifferentTint").Replace("COMBINER_CONST1", "COMBINER_STAGE_CONST1[0]"));
+        Reject(first.Replace("COMBINER_CONST1", "COMBINER_STAGE_CONST1[1]"));
+        Reject(second.Replace("COMBINER_CONST0", "COMBINER_STAGE_CONST0[2]"));
         Reject(first + second.Replace("COMBINER_CONST0", "COMBINER_CONST1"));
         Reject(first + second.Replace("Other[1]", "Tint[0]"));
         Reject(first.Replace("COMBINER_CONST1", "COMBINER_CONST2"));

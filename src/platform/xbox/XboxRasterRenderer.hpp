@@ -21,6 +21,10 @@ struct RendererCounters {
     unsigned Releases = 0;    // GPU-visible allocations released
     unsigned DrawCalls = 0;   // indexed submissions issued
     unsigned Triangles = 0;   // triangles submitted (cumulative)
+    unsigned GeometrySynchronizations = 0;
+    unsigned GeometrySynchronizationFailures = 0;
+    unsigned GeometryWaitMilliseconds = 0;
+    unsigned GeometryMaxWaitMilliseconds = 0;
 };
 
 class XboxRasterRenderer {
@@ -46,6 +50,9 @@ public:
     // authored path draws a variable number of meshes, so state is separated
     // from submission rather than pushed per draw as the probe does.
     bool BeginAuthoredFrame();
+    // Opt-in CPU-lit frames must finish prior vertex reads before any shared-model mutation.
+    // Uses the same bounded five-second GPU-idle policy as XboxVideo::Drain.
+    bool SynchronizeAuthoredGeometry();
 
     // Submits one authored mesh with its own clip matrix and GPU-visible
     // vertex array. The array must be the same interleaved layout the probe
@@ -61,6 +68,10 @@ public:
 
     // Begins the ordered 2D overlay pass after Core's 3D draws.
     bool BeginSpritePass();
+    /// Starts a final full-target pass in the reserved tail, preserving in-flight scene vertices.
+    bool BeginDebugBuildIndicatorPass();
+    /// Submits an untextured quad through the ordinary sprite vertex path and unlit combiner.
+    bool DrawSolidSprite(const XboxSpriteQuad& quad);
     bool DrawSprite(const XboxSpriteQuad& quad, const XboxRuntimeTexture& texture);
     bool DrawCompiledBatch(const XboxBatch2DSubmission& batch, const XboxShaderMaterial& material,
                            const Matrix4& projection, const XboxRuntimeTexture& texture,
@@ -72,6 +83,11 @@ public:
     void Shutdown();
 
     RendererCounters Counters() const { return counters_; }
+
+    /// Reports scene quads already queued so a rejected batch retains its actual frame budget.
+    unsigned QueuedSpriteQuads() const { return spriteCount_; }
+    /// Reports the active scene arena or reserved final-pass tail capacity.
+    unsigned SpriteQuadCapacity() const { return spriteCapacity_; }
 
 private:
     bool UploadPrograms();
@@ -89,6 +105,8 @@ private:
     CubeVertex* gpuVertices_ = nullptr; // write-combined contiguous memory; never read back
     XboxSpriteVertex* gpuSpriteVertices_ = nullptr;
     unsigned spriteCount_ = 0;
+    /// Bounds the active scene arena or its six-quad final-pass tail.
+    unsigned spriteCapacity_ = 0;
     bool spritePassActive_ = false;
 #if defined(HELENGINE_XBOX_HAS_GENERATED_CORE)
     bool spriteCapacityReported_ = false;

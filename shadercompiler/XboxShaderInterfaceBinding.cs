@@ -31,18 +31,10 @@ public sealed class XboxShaderInterfaceBinding {
             if (fields[4] == "0") continue;
             if (fields[4] != "1") throw Invalid(text);
             string semantic = fields[1][(input ? 5 : 6)..];
-            int components = semantic switch { "POSITION" => input ? 3 : 4, "COLOR0" => 4, "TEXCOORD0" => 2, _ => 0 };
-            if (vertex && input && (semantic == "POSITION" || semantic == "TEXCOORD0") &&
-                fields[0].StartsWith("float4 ", StringComparison.Ordinal)) components = 4;
-            if (components == 0 || (!vertex && semantic == "POSITION") || (!vertex && output && semantic != "COLOR0") ||
-                !fields[0].StartsWith("float" + components + " ", StringComparison.Ordinal)) throw Invalid(text);
-            string location;
-            if (vertex && input) location = semantic switch { "POSITION" => "ATTR0", "COLOR0" => "ATTR3", _ => "TEXCOORD0" };
-            else if (vertex) location = semantic switch { "POSITION" => "HPOS", "COLOR0" => "COL0", _ => "TEX0" };
-            else location = input ? semantic : "COLOR";
+            int components = fields[0].StartsWith("float2 ", StringComparison.Ordinal) ? 2 : fields[0].StartsWith("float3 ", StringComparison.Ordinal) ? 3 : fields[0].StartsWith("float4 ", StringComparison.Ordinal) ? 4 : 0;
             int kind = vertex ? (input ? 4 : 5) : (input ? 6 : 7);
-            if (fields[2] != location || !occupied.Add(kind + ":" + semantic)) throw Invalid(text);
-            int register = !vertex && output ? 0 : semantic switch { "POSITION" => 0, "COLOR0" => 3, _ => 9 };
+            if (!Route(kind, semantic, components, out string location, out int register) ||
+                fields[2] != location || !occupied.Add(kind + ":" + semantic)) throw Invalid(text);
             result.Add(new XboxShaderInterfaceBinding { Kind = kind, Semantic = semantic, Register = register, Components = components });
         }
         if (!result.Any(item => item.Kind == (vertex ? 5 : 7) && item.Semantic == (vertex ? "POSITION" : "COLOR0")))
@@ -96,23 +88,40 @@ public sealed class XboxShaderInterfaceBinding {
             if (length <= 0 || name[length..].IndexOfAnyExcept((byte)0) >= 0)
                 throw Invalid("Invalid semantic padding.");
             string semantic = Encoding.ASCII.GetString(name[..length]);
-            int components = semantic switch {
-                "POSITION" when vertex => kind == 4 ? 3 : 4,
-                "COLOR0" => 4,
-                "TEXCOORD0" when kind != 7 => 2,
-                _ => 0
-            };
-            int register = semantic == "TEXCOORD0" ? 9 : semantic == "COLOR0" && kind != 7 ? 3 : 0;
-            if (kind == 4 && (semantic == "POSITION" || semantic == "TEXCOORD0") && Word(bytes, offset + 72) == 4)
-                components = 4;
-            if (components == 0 || Word(bytes, offset + 68) != register || Word(bytes, offset + 72) != components ||
-                Word(bytes, offset + 76) != 0 || !occupied.Add(kind + ":" + semantic))
-                throw Invalid("Invalid physical interface assignment.");
+            uint width = Word(bytes, offset + 72);
+            if (width > 4) throw Invalid("Invalid physical interface width.");
+            int components = (int)width;
+            if (!Route((int)kind, semantic, components, out _, out int register) ||
+                Word(bytes, offset + 68) != register || Word(bytes, offset + 76) != 0 ||
+                !occupied.Add(kind + ":" + semantic)) throw Invalid("Invalid physical interface assignment.");
             result.Add(new XboxShaderInterfaceBinding { Kind = (int)kind, Semantic = semantic, Register = register, Components = components });
         }
         if (!result.Any(item => item.Kind == (vertex ? 5 : 7) && item.Semantic == (vertex ? "POSITION" : "COLOR0")))
             throw Invalid("Missing required stage output.");
         return result.AsReadOnly();
+    }
+
+    /// <summary>Maps only measured mesh attributes and raw TEX0–2 routes; sampling remains separately bounded.</summary>
+    private static bool Route(int kind, string semantic, int components, out string location, out int register) {
+        location = ""; register = 0;
+        if (semantic == "POSITION" && (kind == 4 && components is 3 or 4 || kind == 5 && components == 4)) {
+            location = kind == 4 ? "ATTR0" : "HPOS"; return true;
+        }
+        if (semantic == "NORMAL" && kind == 4 && components == 3) { location = "ATTR2"; register = 2; return true; }
+        if (semantic == "COLOR0" && components == 4 && kind is >= 4 and <= 7) {
+            location = kind == 4 ? "ATTR3" : kind == 5 ? "COL0" : kind == 6 ? "COLOR0" : "COLOR";
+            register = kind == 7 ? 0 : 3; return true;
+        }
+        int index = semantic switch { "TEXCOORD0" => 0, "TEXCOORD1" => 1, "TEXCOORD2" => 2, _ => -1 };
+        if (index < 0 || kind == 7 || components is < 2 or > 4 ||
+            kind == 4 && (index != 0 || components is not (2 or 4))) return false;
+        // Preserve the legacy float2 TEX0 UV ABI; add only the measured
+        // standard world(float3), normal(float3), UV(float2) varying contract.
+        if (kind != 4 && (index == 0 && components is not (2 or 3) ||
+            index == 1 && components != 3 || index == 2 && components != 2)) return false;
+        register = 9 + index;
+        location = kind == 5 ? "TEX" + index : "TEXCOORD" + index;
+        return kind is >= 4 and <= 6;
     }
 
     /// <summary>Reads a bounded little-endian artifact field.</summary>

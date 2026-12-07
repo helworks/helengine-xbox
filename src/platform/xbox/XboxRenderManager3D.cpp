@@ -36,6 +36,8 @@
 #include "runtime/array.hpp"
 
 namespace helengine::xbox {
+// Debugger-only const view; remains the existing Draw-owned frame struct.
+extern "C" { const AuthoredFrameCounts* volatile helengine_xbox_frame_counts = nullptr; }
 namespace {
 
 // Reads an entity's world transform into this platform's convention.
@@ -54,6 +56,8 @@ XboxRenderManager3D::XboxRenderManager3D() : ::RenderManager3D() {
 
 void XboxRenderManager3D::InstallRenderer(XboxRasterRenderer* renderer) {
     renderer_ = renderer;
+    if (renderer != nullptr) helengine_xbox_frame_counts = &lastFrame_;
+    else if (helengine_xbox_frame_counts == &lastFrame_) helengine_xbox_frame_counts = nullptr;
 }
 
 void XboxRenderManager3D::SetViewport(unsigned width, unsigned height) {
@@ -100,6 +104,22 @@ void XboxRenderManager3D::Draw() {
         Skip("object manager exposed no camera or drawable list");
         return;
     }
+    // Only adaptation frames opt in to serialized shared-model color updates.
+    // The fence covers classic materials interleaved with the new compiled profile.
+    bool synchronizeAuthoredColors = false;
+#if defined(HELENGINE_XBOX_HAS_SHADER_RUNTIME)
+    for (int32_t index = 0; index < drawables->get_Count(); ++index) {
+        ::IDrawable3D* candidate = drawables->get_Item(index);
+        if (candidate == nullptr) continue;
+        Array<::RuntimeMaterial*>* values = candidate->get_Materials();
+        if (values == nullptr || values->get_Length() == 0) continue;
+        auto* profile = dynamic_cast<XboxShaderRuntimeMaterial*>((*values)[0]);
+        if (profile != nullptr && profile->UsesCpuDirectionalLighting()) {
+            synchronizeAuthoredColors = true;
+            break;
+        }
+    }
+#endif
     lastFrame_.Cameras = static_cast<unsigned>(cameras->get_Count());
     lastFrame_.Drawables = static_cast<unsigned>(drawables->get_Count());
     List<::DirectionalLightComponent*>* directionalLights = objects->get_DirectionalLights();
@@ -181,6 +201,12 @@ void XboxRenderManager3D::Draw() {
                 continue;
             }
             Array<::RuntimeMaterial*>* materials = drawable->get_Materials();
+            // Every CPU write in an opted-in frame waits for preceding GPU reads,
+            // including classic ground/pedestal draws sharing a model instance.
+            if (synchronizeAuthoredColors && !renderer_->SynchronizeAuthoredGeometry()) {
+                Skip("GPU did not release shared authored geometry before its color update");
+                continue;
+            }
 #if defined(HELENGINE_XBOX_HAS_SHADER_RUNTIME)
             XboxShaderRuntimeMaterial* material = nullptr;
             if (materials != nullptr && materials->get_Length() > 0)
@@ -199,7 +225,16 @@ void XboxRenderManager3D::Draw() {
                         continue;
                     }
                 }
-                model->EnsureColor(1, 1, 1, 1);
+                if (material->UsesCpuDirectionalLighting()) {
+                    // Illumination stays white; the authored VS applies BaseColor once.
+                    if (!model->ApplyDirectionalLighting(1, 1, 1, 1, world,
+                                                         lightDirection, lightColor, lightIntensity)) {
+                        Skip("simple-lit model normal could not be transformed");
+                        continue;
+                    }
+                } else {
+                    model->EnsureColor(1, 1, 1, 1);
+                }
                 const Matrix4 clip = Multiply(viewProjection, world);
                 if (!renderer_->DrawAuthored(clip, model->GpuVertices(), model->VertexCount(),
                                              model->Indices(), model->IndexCount(), &material->NativeMaterial(), texture)) {
@@ -383,6 +418,7 @@ void XboxRenderManager3D::ReleaseModel(::RuntimeModel* model) {
 }
 
 void XboxRenderManager3D::Dispose() {
+    if (helengine_xbox_frame_counts == &lastFrame_) helengine_xbox_frame_counts = nullptr;
     if (disposed_) {
         return;
     }

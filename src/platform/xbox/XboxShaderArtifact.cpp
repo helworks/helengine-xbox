@@ -83,6 +83,8 @@ bool ValidateShaderArtifact(const uint8_t* bytes, size_t length, XboxShaderStage
     const uint8_t* resources = bindings + size_t(bindingCount) * 72;
     bool texture = false, sampler = false;
     uint32_t interfaces = 0;
+    uint32_t pixelVaryings = 0;
+    unsigned pixelTextureWidth = 0;
     bool requiredOutput = false;
     reason = "Invalid shader resource bindings";
     for (uint32_t i = 0; i < resourceCount; ++i) {
@@ -119,20 +121,32 @@ bool ValidateShaderArtifact(const uint8_t* bytes, size_t length, XboxShaderStage
         if (interfaceRecord) {
             if ((stage == 1 && kind != 4 && kind != 5) || (stage == 2 && kind != 6 && kind != 7)) return false;
             const char* semantic = reinterpret_cast<const char*>(record + 4);
-            unsigned index, reg, components;
+            unsigned index, reg, components = ReadShaderWord(record + 72);
             if (std::strcmp(semantic, "POSITION") == 0 && stage == 1) {
-                index = 0; reg = 0; components = kind == 4 ? 3 : 4;
+                index = 0; reg = 0;
+                if (kind == 4 ? components != 3 && components != 4 : components != 4) return false;
                 if (kind == 5) requiredOutput = true;
             } else if (std::strcmp(semantic, "COLOR0") == 0) {
-                index = 1; reg = kind == 7 ? 0 : 3; components = 4;
+                index = 1; reg = kind == 7 ? 0 : 3;
+                if (components != 4) return false;
                 if (kind == 7) requiredOutput = true;
-            } else if (std::strcmp(semantic, "TEXCOORD0") == 0 && kind != 7) {
-                index = 2; reg = 9; components = 2;
+            } else if (std::strcmp(semantic, "NORMAL") == 0 && kind == 4) {
+                index = 2; reg = 2;
+                if (components != 3) return false;
+            } else if (kind != 7 && std::strlen(semantic) == 9 &&
+                    std::strncmp(semantic, "TEXCOORD", 8) == 0 && semantic[8] >= '0' && semantic[8] <= '2') {
+                const unsigned coordinate = static_cast<unsigned>(semantic[8] - '0');
+                index = 3 + coordinate; reg = 9 + coordinate;
+                if (components < 2 || components > 4 || (kind == 4 && (coordinate != 0 || components == 3))) return false;
+                if (kind != 4 && ((coordinate == 0 && components != 2 && components != 3) ||
+                        (coordinate == 1 && components != 3) || (coordinate == 2 && components != 2))) return false;
+                if (kind == 6) {
+                    pixelVaryings |= 1u << coordinate;
+                    if (coordinate == 0) pixelTextureWidth = components;
+                }
             } else return false;
-            if (kind == 4 && (index == 0 || index == 2) && ReadShaderWord(record + 72) == 4)
-                components = 4;
-            const uint32_t mask = 1u << ((kind - 4) * 3 + index);
-            if ((interfaces & mask) != 0 || ReadShaderWord(record + 68) != reg || ReadShaderWord(record + 72) != components) return false;
+            const uint32_t mask = 1u << ((kind - 4) * 6 + index);
+            if ((interfaces & mask) != 0 || ReadShaderWord(record + 68) != reg) return false;
             interfaces |= mask;
         }
     }
@@ -155,6 +169,15 @@ bool ValidateShaderArtifact(const uint8_t* bytes, size_t length, XboxShaderStage
         uint32_t written[4] = {};
         bool finalColor = false, finalAlpha = false;
         uint32_t textureProgram = 0;
+        // Pinned fp20compiler emits PASS_THROUGH for raw varying coordinates.
+        // Only the advertised TEX0–2 routes may be enabled; texture sampling
+        // remains the existing single ordinary stage0 operation.
+        if (version == 6 && texture && pixelTextureWidth != 2) return false;
+        uint32_t expectedTextureProgram = texture ? 1u : 0u;
+        for (unsigned coordinate = 0; coordinate < 3; ++coordinate) {
+            if ((pixelVaryings & (1u << coordinate)) == 0 || (coordinate == 0 && texture)) continue;
+            expectedTextureProgram |= NV097_SET_SHADER_STAGE_PROGRAM_STAGE0_PASS_THROUGH << (5 * coordinate);
+        }
         for (uint32_t i = 0; i < count; i += 2) {
             const uint32_t method = ReadShaderWord(payload + i * 4);
             const uint32_t value = ReadShaderWord(payload + (i + 1) * 4);
@@ -167,13 +190,20 @@ bool ValidateShaderArtifact(const uint8_t* bytes, size_t length, XboxShaderStage
                     allowed = true;
                 }
             }
-            if (method == NV097_SET_SHADER_STAGE_PROGRAM) { allowed = value == 0 || value == 1; textureProgram = value; }
+            if (method == NV097_SET_SHADER_STAGE_PROGRAM) { allowed = value == 0 || value == expectedTextureProgram; textureProgram = value; }
             if (method == NV097_SET_SHADER_OTHER_STAGE_INPUT) allowed = value == 0;
             if (method == NV097_SET_COMBINER_CONTROL) {
                 iterations = value & NV097_SET_COMBINER_CONTROL_ITERATION_COUNT;
                 allowed = iterations >= 1 && iterations <= 8;
-                if (bindingCount != 0 && (value & (NV097_SET_COMBINER_CONTROL_FACTOR0 | NV097_SET_COMBINER_CONTROL_FACTOR1)) != 0)
-                    allowed = false;
+                if (bindingCount != 0) {
+                    const uint32_t factorModes = value & (NV097_SET_COMBINER_CONTROL_FACTOR0 | NV097_SET_COMBINER_CONTROL_FACTOR1);
+                    // The material binder writes stage0 and final-combiner
+                    // factors together. No additional stage has a runtime slot.
+                    const uint32_t stage0Modes = (NV097_SET_COMBINER_CONTROL_FACTOR0_EACH_STAGE << 12) |
+                        (NV097_SET_COMBINER_CONTROL_FACTOR1_EACH_STAGE << 16);
+                    if (factorModes != 0 && (iterations != 1 || (factorModes & ~stage0Modes) != 0))
+                        allowed = false;
+                }
             }
             if (method == NV097_SET_COMBINER_SPECULAR_FOG_CW0) allowed = finalColor = true;
             if (method == NV097_SET_COMBINER_SPECULAR_FOG_CW1) allowed = finalAlpha = true;
@@ -191,7 +221,7 @@ bool ValidateShaderArtifact(const uint8_t* bytes, size_t length, XboxShaderStage
         const uint32_t required = (1u << iterations) - 1;
         for (unsigned bank = 0; bank < 4; ++bank) if ((written[bank] & required) != required) return false;
         reason = "Resource map disagrees with pixel texture program";
-        if ((texture && textureProgram != 1) || (version == 6 && !texture && textureProgram != 0)) return false;
+        if (textureProgram != expectedTextureProgram) return false;
     }
     output = {payload, count, expectedStage, bindingCount == 0 ? nullptr : bindings, bindingCount,
               resourceCount == 0 ? nullptr : resources, resourceCount, version == 6};

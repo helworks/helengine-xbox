@@ -1,6 +1,8 @@
 #include "XboxRenderManager2D.hpp"
 
 #if defined(HELENGINE_XBOX_HAS_GENERATED_CORE)
+#include "RenderCommandList2D.hpp"
+#include "RenderCommand2DType.hpp"
 
 #include "XboxCookedAsset.hpp"
 #include "XboxDiagnostics.hpp"
@@ -115,6 +117,47 @@ void XboxRenderManager2D::Draw() {
         ::ICamera* camera = cameras->get_Item(i);
         ::IRenderQueue2D* queue = camera != nullptr ? camera->get_RenderQueue2D() : nullptr;
         if (queue != nullptr && queue->get_Count() > 0) queue->VisitOrdered(&visitor);
+    }
+}
+
+/// Uses the same sprite vertices, atlas binding, and unlit combiner with full-target clip and no depth.
+void XboxRenderManager2D::DrawDebugBuildIndicator() {
+    if (!renderer_) return;
+    auto* commands = BuildDebugBuildIndicatorCommands(static_cast<int32_t>(renderer_->Width()), static_cast<int32_t>(renderer_->Height()));
+    if (!commands) return;
+    if (!renderer_->BeginDebugBuildIndicatorPass()) he_cpp_custom::Fail("Xbox debug badge pass initialization failed");
+    for (int32_t index = 0; index < commands->get_Count(); ++index) {
+        ::float4 bounds, source(0, 0, 1, 1);
+        ::byte4 tint;
+        XboxRuntimeTexture* texture = nullptr;
+        if (commands->GetCommandType(index) == ::RenderCommand2DType::RoundedRect) {
+            const auto payload = commands->GetRoundedRectPayloadIndex(index);
+            bounds = commands->GetRoundedRectBounds(payload);
+            tint = commands->GetRoundedRectFillColor(payload);
+        } else if (commands->GetCommandType(index) == ::RenderCommand2DType::GlyphQuad) {
+            const auto payload = commands->GetGlyphQuadPayloadIndex(index);
+            bounds = commands->GetGlyphQuadBounds(payload);
+            source = commands->GetGlyphQuadSourceRect(payload);
+            tint = commands->GetGlyphQuadColor(payload);
+            texture = dynamic_cast<XboxRuntimeTexture*>(commands->GetGlyphQuadTexture(payload));
+            if (!texture) he_cpp_custom::Fail("Xbox debug badge requires a native font atlas");
+        } else {
+            he_cpp_custom::Fail("Xbox debug badge received an unsupported command");
+        }
+        XboxSpriteInput input{};
+        input.X = static_cast<float>(bounds.X); input.Y = static_cast<float>(bounds.Y);
+        input.Width = static_cast<float>(bounds.Z); input.Height = static_cast<float>(bounds.W);
+        input.SourceX = static_cast<float>(source.X); input.SourceY = static_cast<float>(source.Y);
+        input.SourceWidth = static_cast<float>(source.Z); input.SourceHeight = static_cast<float>(source.W);
+        input.RealTextureWidth = texture ? texture->Layout().RealWidth : 1;
+        input.RealTextureHeight = texture ? texture->Layout().RealHeight : 1;
+        input.StoredTextureWidth = texture ? texture->Layout().StorageWidth : 1;
+        input.StoredTextureHeight = texture ? texture->Layout().StorageHeight : 1;
+        input.Tint[0] = tint.X; input.Tint[1] = tint.Y; input.Tint[2] = tint.Z; input.Tint[3] = tint.W;
+        XboxSpriteQuad quad{};
+        if (TryBuildXboxSpriteQuad(input, quad) != XboxSpriteStatus::Ok
+            || !(texture ? renderer_->DrawSprite(quad, *texture) : renderer_->DrawSolidSprite(quad)))
+            he_cpp_custom::Fail("Xbox debug badge GPU submission failed");
     }
 }
 
@@ -436,7 +479,17 @@ void XboxRenderManager2D::Submit(::Batch2DBuffer* buffer, ::Batch2DRun run) {
     if (!renderer_->DrawCompiledBatch(submission, batchMaterial_, batchProjection_, *texture,
         static_cast<unsigned>(static_cast<int32_t>(batchViewport_.X)), static_cast<unsigned>(static_cast<int32_t>(batchViewport_.Y)),
         static_cast<unsigned>(static_cast<int32_t>(batchViewport_.Z)), static_cast<unsigned>(static_cast<int32_t>(batchViewport_.W))))
-        he_cpp_custom::Fail("Xbox rejected shared batch GPU submission");
+    {
+        const unsigned queued = renderer_->QueuedSpriteQuads();
+        const unsigned capacity = renderer_->SpriteQuadCapacity();
+        const unsigned remaining = queued <= capacity ? (capacity - queued) * 4 : 0;
+        const bool valid = ValidateBatch2DSubmission(submission, renderer_->Width(), renderer_->Height(), remaining);
+        Diagnostics::Log("Xbox batch reject q=%u/%u v=%u i=%u clip=%d,%d,%d,%d ok=%u %s",
+            queued, capacity, submission.VertexCount, submission.IndexCount,
+            submission.ScissorX, submission.ScissorY, submission.ScissorWidth, submission.ScissorHeight,
+            static_cast<unsigned>(valid), valid ? Diagnostics::Last() : "validation");
+        he_cpp_custom::Fail(Diagnostics::Last());
+    }
     ++batchesLastFrame_;
 }
 #endif

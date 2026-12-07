@@ -6,6 +6,7 @@
 #include "XboxShaderConstants.hpp"
 #include "XboxShaderMaterial.hpp"
 #include "XboxShaderTextureBinding.hpp"
+#include "XboxMeshVertexAttributes.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +26,8 @@
 #endif
 
 namespace helengine::xbox {
+// Debugger-only const view of the actual live counters; no per-frame copying.
+extern "C" { const RendererCounters* volatile helengine_xbox_renderer_counters = nullptr; }
 namespace {
 
 // Vertex layout shared by the cube and the triangle probe. Float colour avoids
@@ -49,15 +52,16 @@ constexpr uint32_t kConstantBase = 96;
 constexpr unsigned kConstantVectorCount = 6; // c[0..3] clip rows, c[4] scale, c[5] offset
 
 // Attribute slots consumed by shaders/unlit.vsh.
-constexpr unsigned kPositionAttribute = 0;
-constexpr unsigned kColorAttribute = 3;
 constexpr unsigned kAttributeCount = 16;
 constexpr unsigned kPosition2DAttribute = 0;
 constexpr unsigned kTintAttribute = 3;
 constexpr unsigned kTextureCoordinateAttribute = 9;
 #if defined(HELENGINE_XBOX_HAS_GENERATED_CORE)
-constexpr unsigned kMaxSpriteQuadsPerFrame = 512;
-constexpr unsigned kSpriteVertexCount = kMaxSpriteQuadsPerFrame * 4;
+// Authored scroll menus exceed 512 quads before their next 128-quad batch.
+constexpr unsigned kMaxSpriteQuadsPerFrame = 1024;
+/// Six final badge quads retain separate storage until the frame's GPU drain.
+constexpr unsigned kDebugBuildIndicatorQuads = 6;
+constexpr unsigned kSpriteVertexCount = (kMaxSpriteQuadsPerFrame + kDebugBuildIndicatorQuads) * 4;
 constexpr std::uint32_t kNvTextureStage0LinearFormat = 0x00011222;
 constexpr std::uint32_t kNvTextureAddressClamp = 0x00030303;
 constexpr std::uint32_t kNvTextureFilterFromPinnedMeshSample = 0x04074000;
@@ -262,6 +266,7 @@ bool XboxRasterRenderer::Initialize(unsigned width, unsigned height) {
     }
 
     initialized_ = true;
+    helengine_xbox_renderer_counters = &counters_;
     Diagnostics::Log("renderer-ready: %u verts (%lu B) at 0x%08lx, pose %s, cull %s, order %s", gpuVertexCount_,
                      static_cast<unsigned long>(bytes),
                      static_cast<unsigned long>(reinterpret_cast<uintptr_t>(gpuVertices_) & kGpuAddressMask),
@@ -438,6 +443,7 @@ bool XboxRasterRenderer::BeginSpritePass() {
         return false;
     }
     spriteCount_ = 0;
+    spriteCapacity_ = kMaxSpriteQuadsPerFrame;
     spritePassActive_ = true;
     if (!UploadVertexProgram(kSpriteVertexProgram, static_cast<unsigned>(sizeof(kSpriteVertexProgram) / 16))) {
         spritePassActive_ = false;
@@ -526,6 +532,41 @@ bool XboxRasterRenderer::DrawCompiledBatch(const XboxBatch2DSubmission& batch, c
 #endif
 }
 
+bool XboxRasterRenderer::BeginDebugBuildIndicatorPass() {
+#if !defined(HELENGINE_XBOX_HAS_GENERATED_CORE)
+    return false;
+#else
+    if (!BeginSpritePass()) return false;
+    spriteCount_ = kMaxSpriteQuadsPerFrame;
+    spriteCapacity_ = kMaxSpriteQuadsPerFrame + kDebugBuildIndicatorQuads;
+    uint32_t* p = pb_begin();
+    p = pb_push1(p, NV097_SET_WINDOW_CLIP_TYPE, 0);
+    for (unsigned clip = 0; clip < 8; ++clip) {
+        p = pb_push1(p, NV097_SET_WINDOW_CLIP_HORIZONTAL + clip * 4, (Width() - 1) << 16);
+        p = pb_push1(p, NV097_SET_WINDOW_CLIP_VERTICAL + clip * 4, (Height() - 1) << 16);
+    }
+    pb_end(p);
+    return true;
+#endif
+}
+
+bool XboxRasterRenderer::DrawSolidSprite(const XboxSpriteQuad& quad) {
+#if !defined(HELENGINE_XBOX_HAS_GENERATED_CORE)
+    (void)quad;
+    return false;
+#else
+    if (!initialized_ || !spritePassActive_ || !gpuSpriteVertices_ || spriteCount_ >= spriteCapacity_) return false;
+    auto* vertices = reinterpret_cast<XboxSpriteVertex*>(reinterpret_cast<uint8_t*>(gpuSpriteVertices_) + spriteCount_ * 4 * 96);
+    std::memcpy(vertices, quad.Vertices, sizeof(quad.Vertices));
+    PushUnlitCombiner();
+    PushSpriteVertexAttributes(vertices);
+    PushIndexedTriangles(kSpriteIndices, 6);
+    PushSpriteCombiner();
+    ++spriteCount_;
+    return true;
+#endif
+}
+
 bool XboxRasterRenderer::DrawSprite(const XboxSpriteQuad& quad, const XboxRuntimeTexture& texture) {
 #if !defined(HELENGINE_XBOX_HAS_GENERATED_CORE)
     (void)quad;
@@ -541,14 +582,14 @@ bool XboxRasterRenderer::DrawSprite(const XboxSpriteQuad& quad, const XboxRuntim
     if (texture.IsDisposedNative() || !BuildTextureStageState(&layout, texture.GpuOffset(), stage, texture.PaletteGpuOffset())) {
         return false;
     }
-    if (spriteCount_ >= kMaxSpriteQuadsPerFrame) {
+    if (spriteCount_ >= spriteCapacity_) {
         if (!spriteCapacityReported_) {
             spriteCapacityReported_ = true;
             Diagnostics::Log("renderer warning: sprite frame capacity (%u) reached", kMaxSpriteQuadsPerFrame);
         }
         return false;
     }
-    XboxSpriteVertex* vertices = gpuSpriteVertices_ + spriteCount_ * 4;
+    auto* vertices = reinterpret_cast<XboxSpriteVertex*>(reinterpret_cast<uint8_t*>(gpuSpriteVertices_) + spriteCount_ * 4 * 96);
     std::memcpy(vertices, quad.Vertices, sizeof(quad.Vertices));
     // Sprite geometry supplies real texel coordinates. Native POT layouts sample normalized storage coordinates.
     const float uMultiplier = stage.UvScaleX / static_cast<float>(layout.RealWidth);
@@ -580,34 +621,10 @@ void XboxRasterRenderer::PushConstants(const Matrix4& clip) {
 }
 
 void XboxRasterRenderer::PushVertexAttributes(const CubeVertex* vertices) {
-    const uintptr_t base = reinterpret_cast<uintptr_t>(vertices);
-    const uint32_t positionAddress = static_cast<uint32_t>(base + offsetof(CubeVertex, Position)) & kGpuAddressMask;
-    const uint32_t colorAddress = static_cast<uint32_t>(base + offsetof(CubeVertex, Color)) & kGpuAddressMask;
-    const uint32_t textureAddress = static_cast<uint32_t>(base + offsetof(CubeVertex, TexCoord)) & kGpuAddressMask;
-    const uint32_t stride = static_cast<uint32_t>(sizeof(CubeVertex));
-
     uint32_t* p = pb_begin();
-    // Disable every attribute first (float type, size 0, stride 0).
-    pb_push(p++, NV097_SET_VERTEX_DATA_ARRAY_FORMAT, kAttributeCount);
-    for (unsigned i = 0; i < kAttributeCount; ++i) {
-        *(p++) = NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F;
-    }
-    p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_FORMAT + kPositionAttribute * 4,
-                 MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F) |
-                     MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_SIZE, 3) |
-                     MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_STRIDE, stride));
-    p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_OFFSET + kPositionAttribute * 4, positionAddress);
-    p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_FORMAT + kColorAttribute * 4,
-                 MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F) |
-                     MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_SIZE, 4) |
-                     MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_STRIDE, stride));
-    p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_OFFSET + kColorAttribute * 4, colorAddress);
-    // Pinned vp20compiler maps NV_vertex_program v[8] TEX0 to NV2A attribute 9.
-    p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_FORMAT + kTextureCoordinateAttribute * 4,
-                 MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F) |
-                     MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_SIZE, 2) |
-                     MaskValue(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_STRIDE, stride));
-    p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_OFFSET + kTextureCoordinateAttribute * 4, textureAddress);
+    p = PushMeshVertexAttributes(p, vertices,
+        [](uint32_t* output, uint32_t method, unsigned count) { pb_push(output, method, count); },
+        [](uint32_t* output, uint32_t method, uint32_t value) { return pb_push1(output, method, value); });
     pb_end(p);
 }
 
@@ -682,6 +699,26 @@ bool XboxRasterRenderer::BeginAuthoredFrame() {
     return true;
 }
 
+bool XboxRasterRenderer::SynchronizeAuthoredGeometry() {
+    if (!initialized_ || spritePassActive_) return false;
+    ++counters_.GeometrySynchronizations;
+    const DWORD start = KeTickCount;
+    while (pb_busy()) {
+        if (KeTickCount - start > 5000u) {
+            const DWORD elapsed = KeTickCount - start;
+            ++counters_.GeometrySynchronizationFailures;
+            counters_.GeometryWaitMilliseconds += elapsed;
+            if (elapsed > counters_.GeometryMaxWaitMilliseconds) counters_.GeometryMaxWaitMilliseconds = elapsed;
+            Diagnostics::Log("CPU-lit geometry update rejected: GPU still busy after %lu ms", elapsed);
+            return false;
+        }
+    }
+    const DWORD elapsed = KeTickCount - start;
+    counters_.GeometryWaitMilliseconds += elapsed;
+    if (elapsed > counters_.GeometryMaxWaitMilliseconds) counters_.GeometryMaxWaitMilliseconds = elapsed;
+    return true;
+}
+
 bool XboxRasterRenderer::DrawAuthored(const Matrix4& clip,
                                       const CubeVertex* gpuVertices,
                                       unsigned vertexCount,
@@ -729,6 +766,7 @@ bool XboxRasterRenderer::DrawAuthored(const Matrix4& clip,
 }
 
 void XboxRasterRenderer::Shutdown() {
+    if (helengine_xbox_renderer_counters == &counters_) helengine_xbox_renderer_counters = nullptr;
     spritePassActive_ = false;
     if (gpuSpriteVertices_ != nullptr) {
         MmFreeContiguousMemory(gpuSpriteVertices_);
@@ -741,8 +779,9 @@ void XboxRasterRenderer::Shutdown() {
         ++counters_.Releases;
     }
     if (initialized_) {
-        Diagnostics::Log("renderer-shutdown: alloc %u free %u draws %u tris %u", counters_.Allocations,
-                         counters_.Releases, counters_.DrawCalls, counters_.Triangles);
+        Diagnostics::Log("renderer-shutdown: alloc %u free %u draws %u tris %u sync %u wait-ms %u max-ms %u sync-failed %u", counters_.Allocations,
+                         counters_.Releases, counters_.DrawCalls, counters_.Triangles, counters_.GeometrySynchronizations,
+                         counters_.GeometryWaitMilliseconds, counters_.GeometryMaxWaitMilliseconds, counters_.GeometrySynchronizationFailures);
     }
     initialized_ = false;
 }

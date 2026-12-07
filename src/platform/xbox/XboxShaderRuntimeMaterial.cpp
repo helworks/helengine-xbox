@@ -1,4 +1,5 @@
 #include "XboxShaderRuntimeMaterial.hpp"
+#include "XboxCpuLightingProfile.hpp"
 #if defined(HELENGINE_XBOX_HAS_SHADER_RUNTIME)
 #include "ShaderMaterialAsset.hpp"
 #include "ShaderAsset.hpp"
@@ -113,6 +114,23 @@ XboxShaderRuntimeMaterial* XboxShaderRuntimeMaterial::Create(const ::ShaderMater
         reason = "Compiler resource binding is absent from package metadata";
         return nullptr;
     }
+    const XboxCpuLightingProfile cpuProfile = ResolveCpuLightingProfile(material.ShaderAssetId.c_str());
+    if (cpuProfile != XboxCpuLightingProfile::Disabled) {
+        reason = "Xbox CPU-lighting material must use the exact measured authored program/layout";
+        if (material.VertexProgram.raw() != material.ShaderAssetId.raw() + ".vs"
+            || material.PixelProgram.raw() != material.ShaderAssetId.raw() + ".ps"
+            || material.Variant != "default" || matrix != "TransformBuffer"
+            || buffers.size() != 1 || buffers[0] != "BaseColorBuffer" || !pixelBuffers.empty()
+            || matchedTexture != (cpuProfile == XboxCpuLightingProfile::Textured)
+            || !ValidateCpuLightingProfile(*program, cpuProfile, reason)) return nullptr;
+        for (int index = 0; index < vertex->Bindings->Length; ++index) {
+            auto* binding = (*vertex->Bindings)[index];
+            if (binding->Name != "BaseColorBuffer") continue;
+            if (binding->Size != 16 || binding->Members == nullptr || binding->Members->Length != 1
+                || (*binding->Members)[0] == nullptr || (*binding->Members)[0]->Type != "float4"
+                || (*binding->Members)[0]->Offset != 0 || (*binding->Members)[0]->Size != 16) return nullptr;
+        }
+    }
     std::unique_ptr<XboxShaderRuntimeMaterial> result(new XboxShaderRuntimeMaterial());
     if (!result->Native.Initialize(program, matrix)) { reason = "Native matrix binding disagrees with package metadata"; return nullptr; }
     result->Program = std::move(program);
@@ -120,6 +138,7 @@ XboxShaderRuntimeMaterial* XboxShaderRuntimeMaterial::Create(const ::ShaderMater
     result->VertexBuffers = std::move(buffers);
     result->PixelBuffers = std::move(pixelBuffers);
     result->Textured = matchedTexture;
+    result->CpuDirectionalLighting = cpuProfile != XboxCpuLightingProfile::Disabled;
     result->set_Id(material.Id);
     result->SetLayout(::MaterialLayoutBuilder::Build(const_cast<::ShaderMaterialAsset*>(&material), const_cast<::ShaderAsset*>(&shader)));
     result->SetRenderState(material.RenderState->Clone());
@@ -139,6 +158,8 @@ XboxShaderRuntimeMaterial* XboxShaderRuntimeMaterial::Create(const ::ShaderMater
         result->get_Properties()->SetConstantBufferData(slot, value->Data);
         applied[slot] = true;
     }
+    // The shared enum has no Lambert value. The explicit native profile above
+    // drives CPU illumination; never claim MetalRoughPbr for this adaptation.
     result->set_LightingModel(::RuntimeMaterialLightingModel::Unlit);
     result->set_CastsShadows(false);
     result->set_ReceivesShadows(false);

@@ -14,6 +14,7 @@
 
 #include "Core.hpp"
 #include "CoreInitializationOptions.hpp"
+#include "GeneratedRuntimeModuleRegistration.hpp"
 #include "PlatformInfo.hpp"
 #include "RuntimeSceneCatalog.hpp"
 #include "RuntimeSceneCatalogEntry.hpp"
@@ -254,6 +255,7 @@ int RunAuthoredScene(unsigned stopAfterFrames, RuntimeResult& result) {
     // this point means the step before it completed.
     ::Core* core = new ::Core(options);
     core->Initialize(&render3D, &render2D, &input, platformInfo, options);
+    ::RegisterGeneratedRuntimeModules(core);
     result.Stage = RuntimeStage::CoreReady;
     Diagnostics::Log("core-ready");
 
@@ -297,6 +299,7 @@ int RunAuthoredScene(unsigned stopAfterFrames, RuntimeResult& result) {
         }
         core->Draw();
         render2D.Draw();
+        render2D.DrawDebugBuildIndicator();
         const AuthoredFrameCounts& counts = render3D.LastFrame();
         if (!video.EndFrame()) {
             result.Reason = "end frame failed";

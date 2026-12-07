@@ -39,6 +39,8 @@ public:
     XboxRenderManager2D();
 
     void Draw() override;
+    /// Replays the borrowed final badge after all scene cameras and before the video present.
+    void DrawDebugBuildIndicator();
     void Dispose() override;
     void InstallRenderer(::helengine::xbox::XboxRasterRenderer* renderer, ::IContentStreamSource* source = nullptr);
 

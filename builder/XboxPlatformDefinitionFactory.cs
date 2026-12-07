@@ -139,10 +139,10 @@ public static class XboxPlatformDefinitionFactory {
                 new PlatformComponentSupportRule("helengine.cameracomponent", PlatformComponentSupportKind.Transform, "One perspective camera is supported.", "Keep one authored camera."),
                 // Lights are accepted and ignored: the first milestone renders unlit, and rejecting the
                 // authored sun would block scenes that are otherwise entirely supported.
-                new PlatformComponentSupportRule("helengine.DirectionalLightComponent", PlatformComponentSupportKind.Transform, "Accepted but ignored: Xbox rendering is unlit in this milestone.", string.Empty),
+                new PlatformComponentSupportRule("helengine.DirectionalLightComponent", PlatformComponentSupportKind.Transform, compiledShaders ? "Preserved: the first directional light drives bounded CPU Lambert authored geometry; no shadow map." : "Accepted but ignored: Xbox rendering is unlit in this milestone.", string.Empty),
                 new PlatformComponentSupportRule("helengine.AmbientLightComponent", PlatformComponentSupportKind.Transform, "Accepted but ignored: Xbox rendering is unlit in this milestone.", string.Empty),
-                new PlatformComponentSupportRule("helengine.PointLightComponent", PlatformComponentSupportKind.Unsupported, "Xbox rendering is unlit in this milestone.", "Remove point lights or exclude them on Xbox."),
-                new PlatformComponentSupportRule("helengine.SpotLightComponent", PlatformComponentSupportKind.Unsupported, "Xbox rendering is unlit in this milestone.", "Remove spot lights or exclude them on Xbox.")
+                new PlatformComponentSupportRule("helengine.PointLightComponent", compiledShaders ? PlatformComponentSupportKind.Transform : PlatformComponentSupportKind.Unsupported, compiledShaders ? "Preserved authored point light data; ignored by the bounded first-directional CPU lighting adaptation." : "Xbox rendering is unlit in this milestone.", compiledShaders ? string.Empty : "Remove point lights or exclude them on Xbox."),
+                new PlatformComponentSupportRule("helengine.SpotLightComponent", compiledShaders ? PlatformComponentSupportKind.Transform : PlatformComponentSupportKind.Unsupported, compiledShaders ? "Preserved authored spot light data; ignored by the bounded first-directional CPU lighting adaptation." : "Xbox rendering is unlit in this milestone.", compiledShaders ? string.Empty : "Remove spot lights or exclude them on Xbox.")
             ],
             [codegen],
             [new PlatformStorageProfileDefinition("xbox-xiso-package", "XISO Package", PlatformStorageProfileKind.LooseFiles, "xbox-xiso-package", false)],

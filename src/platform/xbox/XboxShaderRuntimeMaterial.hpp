@@ -18,6 +18,8 @@ public:
     const XboxShaderMaterial& NativeMaterial() const { return Native; }
     std::shared_ptr<XboxShaderProgram> SharedProgram() const { return Program; }
     bool RequiresTexture() const { return Textured; }
+    // Native Xbox adaptation profile, separate from the generic Unlit/MetalRoughPbr enum.
+    bool UsesCpuDirectionalLighting() const { return CpuDirectionalLighting; }
 private:
     XboxShaderMaterial Native;
     std::shared_ptr<XboxShaderProgram> Program;
@@ -26,6 +28,7 @@ private:
     std::vector<std::string> PixelBuffers;
     bool Disposed = false;
     bool Textured = false;
+    bool CpuDirectionalLighting = false;
 };
 }
 #endif

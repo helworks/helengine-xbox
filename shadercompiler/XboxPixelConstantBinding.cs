@@ -3,13 +3,13 @@ using System.Text.RegularExpressions;
 
 namespace helengine.xbox.shaderprobe;
 
-/// <summary>Maps one flattened float4 uniform row to an fp20 global combiner constant.</summary>
+/// <summary>Maps one flattened float4 uniform row to a shared fp20 final/stage0 constant slot.</summary>
 public sealed class XboxPixelConstantBinding {
     /// <summary>Gets the compiler-emitted buffer name.</summary>
     public string Name { get; init; }
     /// <summary>Gets the float4 row index within that buffer.</summary>
     public int Row { get; init; }
-    /// <summary>Gets the global combiner factor index, zero or one.</summary>
+    /// <summary>Gets the shared final/stage0 factor index, zero or one; native validation bounds per-stage use.</summary>
     public int Factor { get; init; }
 
     /// <summary>Reads Cg binding metadata without editing its source or combiner program.</summary>
@@ -25,7 +25,11 @@ public sealed class XboxPixelConstantBinding {
             if (fields.Length != 5) throw Invalid(text);
             if (!fields[2].StartsWith("COMBINER_", StringComparison.Ordinal)) continue;
             Match variable = Regex.Match(fields[0], @"^float4 ([A-Za-z_][A-Za-z_0-9]*)(?:\[([0-9]+)\])?$", RegexOptions.CultureInvariant);
-            int factor = fields[2] switch { "COMBINER_CONST0" => 0, "COMBINER_CONST1" => 1, _ => -1 };
+            int factor = fields[2] switch {
+                "COMBINER_CONST0" or "COMBINER_STAGE_CONST0[0]" => 0,
+                "COMBINER_CONST1" or "COMBINER_STAGE_CONST1[0]" => 1,
+                _ => -1
+            };
             if (!variable.Success || factor < 0) throw Invalid(text);
             int row = 0;
             if (variable.Groups[2].Success && (!int.TryParse(variable.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out row) || row >= 96))

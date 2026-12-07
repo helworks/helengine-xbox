@@ -129,6 +129,48 @@ int main(int argc, char** argv) {
     Interface(physicalVertex, 5, "POSITION", 0, 4);
     Interface(physicalVertex, 5, "COLOR0", 3, 4);
     assert(Valid(physicalVertex, XboxShaderStage::Vertex));
+    // NORMAL and TEX0–2 carry independent typed values without changing the vertex layout.
+    auto normalVertex = physicalVertex;
+    const size_t normalRecord = normalVertex.size();
+    Interface(normalVertex, 4, "NORMAL", 2, 3);
+    Interface(normalVertex, 5, "TEXCOORD0", 9, 3);
+    Interface(normalVertex, 5, "TEXCOORD1", 10, 3);
+    Interface(normalVertex, 5, "TEXCOORD2", 11, 2);
+    assert(Valid(normalVertex, XboxShaderStage::Vertex));
+    for (unsigned offset : {68u, 72u}) {
+        auto wrong = normalVertex; Word(wrong, normalRecord + offset, offset == 68 ? 3 : 4); Checksum(wrong);
+        assert(!Valid(wrong, XboxShaderStage::Vertex));
+    }
+    for (unsigned varying : {2u, 3u}) {
+        auto wrong = normalVertex;
+        Word(wrong, normalRecord + varying * 80 + 72, varying == 2 ? 2 : 3); Checksum(wrong);
+        assert(!Valid(wrong, XboxShaderStage::Vertex));
+    }
+    auto duplicateNormal = normalVertex; Interface(duplicateNormal, 4, "NORMAL", 2, 3);
+    assert(!Valid(duplicateNormal, XboxShaderStage::Vertex));
+    auto foreignNormal = normalVertex; Interface(foreignNormal, 5, "NORMAL", 2, 3);
+    assert(!Valid(foreignNormal, XboxShaderStage::Vertex));
+    auto passThrough = Pixel();
+    passThrough.resize(passThrough.size() + 8, 0);
+    Word(passThrough, 12, 20); Word(passThrough, 200, NV097_SET_SHADER_STAGE_PROGRAM);
+    const uint32_t passProgram = NV097_SET_SHADER_STAGE_PROGRAM_STAGE0_PASS_THROUGH |
+        (NV097_SET_SHADER_STAGE_PROGRAM_STAGE1_PASS_THROUGH << 5) |
+        (NV097_SET_SHADER_STAGE_PROGRAM_STAGE2_PASS_THROUGH << 10);
+    Word(passThrough, 204, passProgram);
+    Interface(passThrough, 6, "TEXCOORD0", 9, 3);
+    Interface(passThrough, 6, "TEXCOORD1", 10, 3);
+    Interface(passThrough, 6, "TEXCOORD2", 11, 2);
+    Interface(passThrough, 7, "COLOR0", 0, 4);
+    assert(Valid(passThrough));
+    XboxShaderProgram normalProgram; const char* normalReason = nullptr;
+    assert(normalProgram.Load(normalVertex.data(), normalVertex.size(), passThrough.data(), passThrough.size(), normalReason));
+    for (uint32_t invalid : {passProgram & ~uint32_t(NV097_SET_SHADER_STAGE_PROGRAM_STAGE1),
+            passProgram | (NV097_SET_SHADER_STAGE_PROGRAM_STAGE3_PASS_THROUGH << 15),
+            passProgram ^ 1u, passProgram | (1u << 31)}) {
+        auto wrong = passThrough; Word(wrong, 204, invalid); Checksum(wrong); assert(!Valid(wrong));
+    }
+    auto wrongNormalPixel = passThrough; Interface(wrongNormalPixel, 6, "NORMAL", 2, 3);
+    assert(!Valid(wrongNormalPixel));
     auto batchVertex = literal;
     Interface(batchVertex, 4, "POSITION", 0, 4);
     Interface(batchVertex, 4, "TEXCOORD0", 9, 4);
@@ -156,6 +198,10 @@ int main(int argc, char** argv) {
     assert(physicalProgram.ApplyVertexLiterals(physicalConstants, physicalReason));
     assert(physicalConstants[0][0] == 123 && physicalConstants[5][0] == .25f);
     auto missingVaryingPixel = physicalPixel;
+    missingVaryingPixel.insert(missingVaryingPixel.begin() + 200, 8, 0);
+    Word(missingVaryingPixel, 12, 20);
+    Word(missingVaryingPixel, 200, NV097_SET_SHADER_STAGE_PROGRAM);
+    Word(missingVaryingPixel, 204, NV097_SET_SHADER_STAGE_PROGRAM_STAGE0_PASS_THROUGH);
     Interface(missingVaryingPixel, 6, "TEXCOORD0", 9, 2);
     assert(Valid(missingVaryingPixel));
     assert(!physicalProgram.Load(physicalVertex.data(), physicalVertex.size(), missingVaryingPixel.data(), missingVaryingPixel.size(), physicalReason));
@@ -250,8 +296,28 @@ int main(int argc, char** argv) {
     assert(Valid(texturedUniform)); // Constants and resources occupy separate bounded tables.
     auto badFactor = uniformPixel; Word(badFactor, 268, 2); Checksum(badFactor);
     assert(!Valid(badFactor));
-    badFactor = uniformPixel; Word(badFactor, 148, 0x1001); Checksum(badFactor);
-    assert(!Valid(badFactor)); // Global uniform map must not be interpreted as per-stage constants.
+    // The native binder writes both stage0 and final-combiner slots. A single
+    // active iteration can therefore consume either Cg metadata route safely.
+    for (uint32_t flags : {0x1000u, 0x10000u, 0x11000u}) {
+        auto stage0 = uniformPixel; Word(stage0, 148, 1 | flags); Checksum(stage0);
+        assert(Valid(stage0));
+        auto multiple = uniformPixel;
+        multiple.insert(multiple.begin() + 200, 32, 0);
+        Word(multiple, 12, 26); Word(multiple, 148, 2 | flags);
+        const uint32_t secondStage[] = {NV097_SET_COMBINER_COLOR_ICW + 4, NV097_SET_COMBINER_COLOR_OCW + 4,
+            NV097_SET_COMBINER_ALPHA_ICW + 4, NV097_SET_COMBINER_ALPHA_OCW + 4};
+        for (unsigned bank = 0; bank < 4; ++bank) Word(multiple, 200 + bank * 8, secondStage[bank]);
+        Checksum(multiple);
+        assert(!Valid(multiple));
+        // All stage1 banks are present: rejection must be due to the bound
+        // per-stage constant route, not incomplete shader state.
+        Word(multiple, 148, 2); Checksum(multiple);
+        assert(Valid(multiple));
+    }
+    for (uint32_t invalidModes : {0x2000u, 0x20000u}) {
+        auto invalidMode = uniformPixel; Word(invalidMode, 148, 1 | invalidModes); Checksum(invalidMode);
+        assert(!Valid(invalidMode));
+    }
     badFactor = uniformPixel; Word(badFactor, 4, 2); Checksum(badFactor);
     assert(!Valid(badFactor)); // Older readers must not mistake the new table for an old pixel artifact.
     badFactor = uniformPixel; badFactor.resize(200 + 144, 0); Word(badFactor, 120, 2);

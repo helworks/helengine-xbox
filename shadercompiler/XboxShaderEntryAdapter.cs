@@ -40,7 +40,7 @@ public static unsafe class XboxShaderEntryAdapter {
                 string semantic = api.CompilerGetDecorationStringS(compiler, id, (Decoration)5635).ToUpperInvariant();
                 if (vertexStage && input && semantic == "POSITION0") semantic = "POSITION";
                 if (!vertexStage && !input && semantic == "SV_TARGET") semantic = "COLOR0";
-                if (semantic != "COLOR0" && semantic != "TEXCOORD0" && !(vertexStage && input && semantic == "POSITION"))
+                if (semantic != "COLOR0" && semantic is not ("TEXCOORD0" or "TEXCOORD1" or "TEXCOORD2") && !(vertexStage && input && semantic is "POSITION" or "NORMAL"))
                     throw new InvalidOperationException("Unsupported Xbox interface semantic: " + semantic);
                 if (!semantics.Add(semantic)) throw new InvalidOperationException("Duplicate Xbox interface semantic: " + semantic);
                 if (string.IsNullOrEmpty(name) || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
@@ -54,8 +54,9 @@ public static unsafe class XboxShaderEntryAdapter {
                 (input ? inputs : outputs).AppendLine(input
                     ? $"    coreInput.{name} = stageInput.{name};"
                     : $"    stageOutput.{name} = coreOutput.{name};");
-                if (vertexStage && !input && semantic == "TEXCOORD0") {
-                    if (size < 2) throw new InvalidOperationException("Xbox normalized texture coordinates require at least two components.");
+                if (vertexStage && !input && semantic == "TEXCOORD0" && size == 2) {
+                    // Only the existing sampled float2 TEX0 contract uses pixel extents.
+                    // Raw world/normal/TEX1–2 varyings retain their authored values.
                     outputs.AppendLine($"    stageOutput.{name}.xy *= Xbox_TextureExtent.xy;");
                 }
             }
