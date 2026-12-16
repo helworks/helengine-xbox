@@ -1,0 +1,119 @@
+{
+  "platform": "xbox",
+  "feature": "codeRerun",
+  "id": "xbox-code-menu/1",
+  "pairSha256": "ade33e6c86e61f2e4da9642d9bf090186eae5e356899b727eeef19b087ef3d97",
+  "contentSha256": "9a33b5617fc74de7084cb589872feea35887e82f6337584bb3a659f4d95ac537",
+  "contentBSha256": "b7d7e9ae08a82bcd2a31c583a44699f73cc52e9524c58caf947321be9061b637",
+  "routeSha256": "0d64bc9a3c94736c2e3ea9e98f68e62e9ff460afdf0e7f522a5c63658d021cfb",
+  "requiredChecks": [
+    "A1.menu.start",
+    "A1.menu.code",
+    "A1.menu.pc",
+    "A1.menu.counter",
+    "A1.scene.code",
+    "A1.scene.pc",
+    "A1.scene.counter",
+    "A1.input",
+    "A1.result",
+    "reject.unknown_recording",
+    "reject.invalid_target",
+    "reject.unreadable_image",
+    "reject.unreviewed_media",
+    "A2.menu.start",
+    "A2.menu.code",
+    "A2.menu.pc",
+    "A2.menu.counter",
+    "A2.scene.code",
+    "A2.scene.pc",
+    "A2.scene.counter",
+    "A2.input",
+    "A2.result",
+    "A2.replay",
+    "B1.menu.start",
+    "B1.menu.code",
+    "B1.menu.pc",
+    "B1.menu.counter",
+    "B1.scene.code",
+    "B1.scene.pc",
+    "B1.scene.counter",
+    "B1.input",
+    "B1.result",
+    "B1.replay",
+    "B2.menu.start",
+    "B2.menu.code",
+    "B2.menu.pc",
+    "B2.menu.counter",
+    "B2.scene.code",
+    "B2.scene.pc",
+    "B2.scene.counter",
+    "B2.input",
+    "B2.result",
+    "B2.replay"
+  ],
+  "identity": [
+    {
+      "phase": "A1.menu",
+      "code": "A1.menu.code",
+      "pc": "A1.menu.pc",
+      "counter": "A1.menu.counter"
+    },
+    {
+      "phase": "A1.scene",
+      "code": "A1.scene.code",
+      "pc": "A1.scene.pc",
+      "counter": "A1.scene.counter"
+    },
+    {
+      "phase": "A2.menu",
+      "code": "A2.menu.code",
+      "pc": "A2.menu.pc",
+      "counter": "A2.menu.counter"
+    },
+    {
+      "phase": "A2.scene",
+      "code": "A2.scene.code",
+      "pc": "A2.scene.pc",
+      "counter": "A2.scene.counter"
+    },
+    {
+      "phase": "B1.menu",
+      "code": "B1.menu.code",
+      "pc": "B1.menu.pc",
+      "counter": "B1.menu.counter"
+    },
+    {
+      "phase": "B1.scene",
+      "code": "B1.scene.code",
+      "pc": "B1.scene.pc",
+      "counter": "B1.scene.counter"
+    },
+    {
+      "phase": "B2.menu",
+      "code": "B2.menu.code",
+      "pc": "B2.menu.pc",
+      "counter": "B2.menu.counter"
+    },
+    {
+      "phase": "B2.scene",
+      "code": "B2.scene.code",
+      "pc": "B2.scene.pc",
+      "counter": "B2.scene.counter"
+    }
+  ],
+  "firstFrame": 1694,
+  "armMenu": 1685,
+  "armScene": 80,
+  "products": {
+    "A": {
+      "default.xbe": "68c056d5ff4f424b2e73c0951dda2c8b8f64257ada610fa5601044739c171e07",
+      "main.exe": "33e6521fdfc850f0d018ada74acb6d95089c6f210778ffa70dacf5f0c7c7c92e",
+      "main.map": "428522aec77a34aad657fddaeda1d44b19eea5a6858a985a6d15a43407ffeb40"
+    },
+    "B": {
+      "default.xbe": "dcfa74773b42dfa33c2fcd43ebf32d8a617c07106302bc47fc94521f2057d767",
+      "main.exe": "651e42c964b91d73283fc76c6cb52cab8b283285f76ec09118ebec6d5393c964",
+      "main.map": "428522aec77a34aad657fddaeda1d44b19eea5a6858a985a6d15a43407ffeb40"
+    }
+  }
+}

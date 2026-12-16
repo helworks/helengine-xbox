@@ -1,0 +1,163 @@
+{
+  "gpu": 8000,
+  "pairs": {
+    "A": {
+      "ratio": 79.99999988794504,
+      "scaled": {
+        "denominator": 61035,
+        "hz": 3375000,
+        "inferredCoreHz": 18666657026.486046,
+        "numerator": 16276,
+        "samples": [
+          {
+            "after": 4327052041,
+            "attempt": 1,
+            "before": 4327052040,
+            "frame": 1,
+            "ticks": 665461355700
+          },
+          {
+            "after": 4327281479,
+            "attempt": 1,
+            "before": 4327281478,
+            "frame": 5,
+            "ticks": 670220070600
+          },
+          {
+            "after": 4327510979,
+            "attempt": 1,
+            "before": 4327510978,
+            "frame": 9,
+            "ticks": 674980066200
+          },
+          {
+            "after": 4327740479,
+            "attempt": 1,
+            "before": 4327740478,
+            "frame": 13,
+            "ticks": 679740062400
+          }
+        ],
+        "stage": 1,
+        "timerHz": 69999963849.32266
+      },
+      "stock": {
+        "denominator": 61035,
+        "hz": 3375000,
+        "inferredCoreHz": 233333213.15790236,
+        "numerator": 16276,
+        "samples": [
+          {
+            "after": 4327052041,
+            "attempt": 1,
+            "before": 4327052040,
+            "frame": 1,
+            "ticks": 8318266946
+          },
+          {
+            "after": 4327281479,
+            "attempt": 1,
+            "before": 4327281478,
+            "frame": 5,
+            "ticks": 8377750882
+          },
+          {
+            "after": 4327510979,
+            "attempt": 1,
+            "before": 4327510978,
+            "frame": 9,
+            "ticks": 8437250827
+          },
+          {
+            "after": 4327740479,
+            "attempt": 1,
+            "before": 4327740478,
+            "frame": 13,
+            "ticks": 8496750780
+          }
+        ],
+        "stage": 1,
+        "timerHz": 874999549.3421339
+      }
+    },
+    "B": {
+      "ratio": 79.99999988794504,
+      "scaled": {
+        "denominator": 61035,
+        "hz": 3375000,
+        "inferredCoreHz": 18666657026.486046,
+        "numerator": 16276,
+        "samples": [
+          {
+            "after": 4327052041,
+            "attempt": 1,
+            "before": 4327052040,
+            "frame": 1,
+            "ticks": 665461355700
+          },
+          {
+            "after": 4327281479,
+            "attempt": 1,
+            "before": 4327281478,
+            "frame": 5,
+            "ticks": 670220070600
+          },
+          {
+            "after": 4327510979,
+            "attempt": 1,
+            "before": 4327510978,
+            "frame": 9,
+            "ticks": 674980066200
+          },
+          {
+            "after": 4327740479,
+            "attempt": 1,
+            "before": 4327740478,
+            "frame": 13,
+            "ticks": 679740062400
+          }
+        ],
+        "stage": 1,
+        "timerHz": 69999963849.32266
+      },
+      "stock": {
+        "denominator": 61035,
+        "hz": 3375000,
+        "inferredCoreHz": 233333213.15790236,
+        "numerator": 16276,
+        "samples": [
+          {
+            "after": 4327052041,
+            "attempt": 1,
+            "before": 4327052040,
+            "frame": 1,
+            "ticks": 8318266946
+          },
+          {
+            "after": 4327281479,
+            "attempt": 1,
+            "before": 4327281478,
+            "frame": 5,
+            "ticks": 8377750882
+          },
+          {
+            "after": 4327510979,
+            "attempt": 1,
+            "before": 4327510978,
+            "frame": 9,
+            "ticks": 8437250827
+          },
+          {
+            "after": 4327740479,
+            "attempt": 1,
+            "before": 4327740478,
+            "frame": 13,
+            "ticks": 8496750780
+          }
+        ],
+        "stage": 1,
+        "timerHz": 874999549.3421339
+      }
+    }
+  }
+}
