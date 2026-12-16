@@ -1,0 +1,332 @@
+diff --git a/block/block-backend.c b/block/block-backend.c
+--- a/block/block-backend.c
++++ b/block/block-backend.c
+@@ -27,6 +27,9 @@
+ #include "qemu/option.h"
+ #include "trace.h"
+ #include "migration/misc.h"
++#include "qemu/coroutine.h"
++#include "qemu/timer.h"
++#include "helworks-io.h"
+ 
+ /* Number of coroutines to reserve per attached device model */
+ #define COROUTINE_POOL_RESERVATION 64
+@@ -41,6 +44,7 @@
+ } BlockBackendAioNotifier;
+ 
+ struct BlockBackend {
++    HelworksIO helworks;
+     char *name;
+     int refcnt;
+     BdrvChild *root;
+@@ -93,6 +97,60 @@
+      */
+     unsigned int in_flight;
+ };
++
++/* The reservation lock is released before I/O or suspension. */
++G_LOCK_DEFINE_STATIC(helworks_queue);
++
++bool blk_helworks_init(BlockBackend *blk, bool dvd, Error **errp)
++{
++    static unsigned configured;
++    const char *invalid = hw_io_init(&blk->helworks, dvd);
++
++    if (invalid) {
++        error_setg(errp, "Invalid harness variable %s", invalid);
++        return false;
++    }
++    /* IDE realization runs under the BQL. Report only after both devices. */
++    configured |= dvd ? 1 : 2;
++    if (configured == 3) {
++        hw_io_report(&blk->helworks);
++        configured |= 4;
++    }
++    return true;
++}
++
++static int64_t helworks_deadline(BlockBackend *blk, int64_t offset,
++                                 int64_t bytes, bool write, bool seek)
++{
++    int64_t until;
++
++    if (!blk->helworks.paced) {
++        return 0;
++    }
++    G_LOCK(helworks_queue);
++    until = hw_io_reserve(&blk->helworks, qemu_clock_get_ns(QEMU_CLOCK_REALTIME),
++                          offset, bytes, write, seek);
++    G_UNLOCK(helworks_queue);
++    return until;
++}
++
++int64_t blk_helworks_seek(BlockBackend *blk, int64_t offset)
++{
++    return helworks_deadline(blk, offset, 0, false, true);
++}
++
++static void coroutine_fn helworks_wait(int64_t until)
++{
++    while (until) {
++        int64_t left = until - qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++
++        if (left <= 0) {
++            break;
++        }
++        qemu_co_sleep_ns(QEMU_CLOCK_REALTIME, left);
++    }
++}
++
+ 
+ typedef struct BlockBackendAIOCB {
+     BlockAIOCB common;
+@@ -1332,6 +1390,7 @@
+                       BdrvRequestFlags flags)
+ {
+     int ret;
++    int64_t deadline;
+     BlockDriverState *bs;
+     IO_CODE();
+ 
+@@ -1348,6 +1407,7 @@
+     }
+ 
+     bdrv_inc_in_flight(bs);
++    deadline = helworks_deadline(blk, offset, bytes, false, false);
+ 
+     /* throttling disk I/O */
+     if (blk->public.throttle_group_member.throttle_state) {
+@@ -1357,6 +1417,7 @@
+ 
+     ret = bdrv_co_preadv_part(blk->root, offset, bytes, qiov, qiov_offset,
+                               flags);
++    helworks_wait(deadline);
+     bdrv_dec_in_flight(bs);
+     return ret;
+ }
+@@ -1407,6 +1468,7 @@
+                        BdrvRequestFlags flags)
+ {
+     int ret;
++    int64_t deadline;
+     BlockDriverState *bs;
+     IO_CODE();
+ 
+@@ -1423,6 +1485,7 @@
+     }
+ 
+     bdrv_inc_in_flight(bs);
++    deadline = helworks_deadline(blk, offset, bytes, true, false);
+     /* throttling disk I/O */
+     if (blk->public.throttle_group_member.throttle_state) {
+         throttle_group_co_io_limits_intercept(&blk->public.throttle_group_member,
+@@ -1435,6 +1498,7 @@
+ 
+     ret = bdrv_co_pwritev_part(blk->root, offset, bytes, qiov, qiov_offset,
+                                flags);
++    helworks_wait(deadline);
+     bdrv_dec_in_flight(bs);
+     return ret;
+ }
+diff --git a/include/system/block-backend-global-state.h b/include/system/block-backend-global-state.h
+--- a/include/system/block-backend-global-state.h
++++ b/include/system/block-backend-global-state.h
+@@ -73,6 +73,8 @@
+ BlockBackend *blk_by_dev(void *dev);
+ BlockBackend *blk_by_qdev_id(const char *id, Error **errp);
+ void blk_set_dev_ops(BlockBackend *blk, const BlockDevOps *ops, void *opaque);
++bool blk_helworks_init(BlockBackend *blk, bool dvd, Error **errp);
++int64_t blk_helworks_seek(BlockBackend *blk, int64_t offset);
+ 
+ int blk_make_zero(BlockBackend *blk, BdrvRequestFlags flags);
+ void blk_aio_cancel(BlockAIOCB *acb);
+diff --git a/hw/ide/core.c b/hw/ide/core.c
+--- a/hw/ide/core.c
++++ b/hw/ide/core.c
+@@ -2669,6 +2669,10 @@
+ 
+     s->blk = dev->conf.blk;
+     s->drive_kind = kind;
++    if ((kind == IDE_CD || kind == IDE_HD) &&
++        !blk_helworks_init(s->blk, kind == IDE_CD, errp)) {
++        return -1;
++    }
+ 
+     blk_get_geometry(s->blk, &nb_sectors);
+     s->win2k_install_hack = dev->win2k_install_hack;
+diff --git a/hw/ide/atapi.c b/hw/ide/atapi.c
+--- a/hw/ide/atapi.c
++++ b/hw/ide/atapi.c
+@@ -25,6 +25,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/cutils.h"
++#include "qemu/timer.h"
+ #include "hw/scsi/scsi.h"
+ #include "system/block-backend.h"
+ #include "scsi/constants.h"
+@@ -1052,6 +1053,7 @@
+ 
+ static void cmd_seek(IDEState *s, uint8_t* buf)
+ {
++    int64_t deadline;
+     unsigned int lba;
+     uint64_t total_sectors = s->nb_sectors >> 2;
+ 
+@@ -1061,6 +1063,15 @@
+         return;
+     }
+ 
++    deadline = blk_helworks_seek(s->blk, (int64_t)lba << ATAPI_SECTOR_BITS);
++    if (deadline) {
++        /* Keep the synchronous SEEK completion required by emucap icount. */
++        int64_t left = deadline - qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++
++        if (left > 0) {
++            g_usleep((left + 999) / 1000);
++        }
++    }
+     ide_atapi_cmd_ok(s);
+ }
+ 
+diff --git a/block/helworks-io.h b/block/helworks-io.h
+new file mode 100644
+--- /dev/null
++++ b/block/helworks-io.h
+@@ -0,0 +1,136 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Private harness pacing. Callers serialize reservations per drive. */
++#ifndef HELWORKS_IO_H
++#define HELWORKS_IO_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++enum { HW_DVD_R, HW_DVD_S, HW_HDD_R, HW_HDD_W, HW_IO_COUNT };
++
++typedef struct HelworksIO {
++    bool dvd, paced, positioned;
++    uint32_t factor[HW_IO_COUNT], base[HW_IO_COUNT];
++    int64_t next, until;
++    char run_id[33];
++} HelworksIO;
++
++static inline bool hw_io_uint(const char *s, unsigned lo, unsigned hi,
++                              uint32_t *value)
++{
++    unsigned x = 0;
++
++    if (!s) {
++        return true;
++    }
++    if (!*s || *s == '0') {
++        return false;
++    }
++    for (; *s; s++) {
++        if (*s < '0' || *s > '9' || x > (hi - (*s - '0')) / 10) {
++            return false;
++        }
++        x = 10 * x + (*s - '0');
++    }
++    if (x < lo || x > hi) {
++        return false;
++    }
++    *value = x;
++    return true;
++}
++
++static inline const char *hw_io_init(HelworksIO *io, bool dvd)
++{
++    static const char *const factors[] = {
++        "HELWORKS_DVD_READ", "HELWORKS_DVD_SEEK",
++        "HELWORKS_HDD_READ", "HELWORKS_HDD_WRITE"
++    };
++    static const char *const bases[] = {
++        "HELWORKS_DVD_READ_BPS", "HELWORKS_DVD_SEEK_US",
++        "HELWORKS_HDD_READ_BPS", "HELWORKS_HDD_WRITE_BPS"
++    };
++    const char *mode = getenv("HELWORKS_IO_MODE");
++    const char *run = getenv("HELWORKS_IO_RUN_ID");
++
++    *io = (HelworksIO) {
++        .dvd = dvd,
++        .factor = { 1, 1, 1, 1 },
++        .base = { 8388608, 20000, 33554432, 25165824 }
++    };
++    if (mode && strcmp(mode, "host") && strcmp(mode, "model")) {
++        return "HELWORKS_IO_MODE";
++    }
++    io->paced = mode && !strcmp(mode, "model");
++    if (run) {
++        if (strlen(run) != 32 ||
++            strspn(run, "0123456789abcdefABCDEF") != 32) {
++            return "HELWORKS_IO_RUN_ID";
++        }
++        memcpy(io->run_id, run, 33);
++    }
++    for (int i = 0; i < HW_IO_COUNT; i++) {
++        bool seek = i == HW_DVD_S;
++
++        if (!hw_io_uint(getenv(factors[i]), 1, 16, &io->factor[i])) {
++            return factors[i];
++        }
++        if (!hw_io_uint(getenv(bases[i]), seek ? 1 : 65536,
++                        seek ? 1000000 : 1073741824, &io->base[i])) {
++            return bases[i];
++        }
++    }
++    return NULL;
++}
++
++static inline void hw_io_report(const HelworksIO *io)
++{
++    fprintf(stderr, "HELWORKS_IO {\"platform\":\"xbox\",\"io\":{"
++            "\"dvd_read\":%u,\"dvd_seek\":%u,\"hdd_read\":%u,"
++            "\"hdd_write\":%u},\"mode\":\"%s\",\"clock\":\"host-monotonic\","
++            "\"dvd_read_bps\":%u,\"dvd_seek_us\":%u,\"hdd_read_bps\":%u,"
++            "\"hdd_write_bps\":%u%s%s%s}\n",
++            io->factor[0], io->factor[1], io->factor[2], io->factor[3],
++            io->paced ? "paced" : "host", io->base[0], io->base[1],
++            io->base[2], io->base[3], io->run_id[0] ? ",\"run_id\":\"" : "",
++            io->run_id, io->run_id[0] ? "\"" : "");
++    fflush(stderr);
++}
++
++/* Return an absolute monotonic deadline, or zero for an unpaced request. */
++static inline int64_t hw_io_reserve(HelworksIO *io, int64_t now,
++                                     int64_t offset, int64_t bytes,
++                                     bool write, bool seek)
++{
++    uint64_t duration = 0;
++    int i = io->dvd ? HW_DVD_R : (write ? HW_HDD_W : HW_HDD_R);
++    uint64_t rate;
++
++    if (!io->paced || (io->dvd && write) || (!io->dvd && seek) ||
++        (!seek && bytes <= 0)) {
++        return 0;
++    }
++    /* QEMU checks the request size and byte range before calling us. */
++    if (!seek) {
++        rate = (uint64_t)io->base[i] * io->factor[i];
++        /* Even a large request must not overflow bytes * 1e9. */
++        duration = (uint64_t)bytes / rate * 1000000000 +
++                   ((uint64_t)bytes % rate * 1000000000 + rate - 1) / rate;
++    }
++    if (io->dvd) {
++        if (seek || (io->positioned && offset != io->next)) {
++            uint64_t ns = (uint64_t)io->base[HW_DVD_S] * 1000;
++            unsigned scale = io->factor[HW_DVD_S];
++
++            duration += (ns + scale - 1) / scale;
++        }
++        io->positioned = true;
++        io->next = offset + bytes;
++    }
++    io->until = (io->until > now ? io->until : now) + duration;
++    return io->until;
++}
++
++#endif
