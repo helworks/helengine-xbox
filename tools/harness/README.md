@@ -31,7 +31,9 @@ O filtro compara a XISO inteira e o XBE. Para a mesma disposição de código, o
 - [Save/load](saveload/README.md) teve 38 verificações. A restauração é da mesma sessão. A prova também exige a recusa após reiniciar o processo.
 - [Replay](replay/README.md) teve 100 verificações com 16 botões e 33 pontos de estado idênticos. Os 415 quadros coincidiram pixel a pixel na reprodução. Os controles de botão trocado e de entrada atrasada produziram diferenças.
 - [Code](proof/README.md) teve 43 verificações em quatro partidas. Em cada trecho de 436 quadros a imagem final mostra o tick 95 com resultados 286 e 476. Em F2130 a memória já registrava o tick 97 e os resultados 292 e 486.
-- [Timeline](timeline/candidate/README.md) usa uma cópia isolada do MCP. Os recibos de Save/load e Replay são pré-requisitos. A prova exige comparação de RAM, CPU, estado da cena e pixels a cada retorno controlado.
+- [Timeline](timeline/candidate/README.md) passou nas 20 verificações do [auditor](timeline/proof/README.md). A captura registra os quadros relativos de 0 a 72. Foram 11 saltos com checkpoints em 0, 24, 48 e 72, seguidos por um controle com outra entrada. Os saltos conferem 64 MiB de RAM, registradores, estado da cena e imagem.
+
+A Timeline usa uma cópia isolada do servidor MCP e o xemu 0028 r2. O xemu 0027 divergiu ao restaurar checkpoints, inclusive na tentativa com intervalo de 36 quadros. A [correção da IRQ](timeline/irq/README.md) desarma o temporizador de VBlank anterior durante a carga do snapshot. Os demais fluxos mantêm seus binários originais. Antes da gravação, a revisão exigiu os recibos aprovados de Save/load e Replay e repetiu os testes de compatibilidade na versão corrigida. As 415 imagens e os 33 pontos do Replay coincidiram. No teste de Save/load, a primeira tentativa falhou ao registrar o encerramento do segundo processo. A nova execução passou nas duas sessões e recusou a carga de outra geração. Os resultados de compatibilidade ficam separados das provas originais.
 
 ## Ensaios de hardware
 

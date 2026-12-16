@@ -1,0 +1,51 @@
+{
+  "platform": "xbox",
+  "feature": "timelineSeek",
+  "id": "xbox-timeline-seek/1",
+  "profile": {
+    "stack": "0028",
+    "candidate": "irq-host-r2",
+    "checkpointInterval": 24,
+    "checkpoints": [0, 24, 48, 72],
+    "seeks": [12, 36, 12, 48, 23, 24, 25, 24, 60, 72, 0]
+  },
+  "pins": {
+    "bridge": "e6ed7608a6d59450f15dd010cf00be0fe4b7523b7cd22ae14ef71efab7767a8c",
+    "save": "9fab3bf6ec106e4061b4ddbef3b4d2353fd535f644da986e3c9d4d84f35b0b17",
+    "replay": "c1df54bc067f3c70e75afe4d865eafa17cf949822717703bb10e8ac7e47ef405",
+    "host": "48aaad6dba79ea657323ad0328ec583e39e8bd674cd7f84fdb1f0eb2ac0d7bcc",
+    "stack": "738a5222ff0b995b244dd1b9b205a75d5f2396c4e5892efe2041fd0890481eb1",
+    "server": "60f256b752f2f0843bb04326ca7d27d28eefbd1671c0b90f53d958e3ecd67066",
+    "build": "2ff611e5c689f68beb63ad5f78c7b05038bdeeefb2a8743d3fa1b60e7475c62f"
+  },
+  "requiredChecks": [
+    "pc",
+    "code",
+    "record",
+    "counter",
+    "out-of-range",
+    "seek1",
+    "away-from-tail",
+    "seek2",
+    "seek3",
+    "seek4",
+    "resume",
+    "seek5",
+    "seek6",
+    "seek7",
+    "seek8",
+    "seek9",
+    "seek10",
+    "seek11",
+    "end",
+    "control"
+  ],
+  "identity": [
+    {
+      "phase": "scene",
+      "pc": "pc",
+      "code": "code",
+      "counter": "counter"
+    }
+  ]
+}
